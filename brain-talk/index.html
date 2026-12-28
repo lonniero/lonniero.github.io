@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob: mediastream:; connect-src wss://avatars-sfdor35a.livekit.cloud https://avatars-sfdor35a.livekit.cloud wss://*.livekit.cloud https://*.livekit.cloud; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<title>Talk to Brain</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="app" data-state="idle">
+  <header class="top">
+    <span class="title">Brain</span>
+    <span id="status" class="status" aria-live="polite">Ready</span>
+  </header>
+
+  <section class="stage">
+    <button id="orb" class="orb" type="button" aria-label="Start talking to Brain">
+      <span class="orb-core"></span>
+      <span class="orb-ring"></span>
+    </button>
+    <p id="hint" class="hint">Tap to start</p>
+  </section>
+
+  <section id="captions" class="captions" aria-live="polite" aria-label="Captions"></section>
+
+  <div id="notice" class="notice" hidden>
+    <p id="notice-text"></p>
+    <div class="notice-actions">
+      <button id="talk" class="pill primary" type="button">Talk in a new tab</button>
+      <button id="notice-type" class="pill" type="button">Type here</button>
+    </div>
+  </div>
+
+  <form id="typebar" class="typebar" hidden autocomplete="off">
+    <input id="typed" type="text" placeholder="Type to Brain…" enterkeyhint="send" maxlength="1000" aria-label="Message">
+    <button class="send" type="submit" aria-label="Send">
+      <svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 12h13M12 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </form>
+
+  <nav class="controls" aria-label="Call controls">
+    <button id="mute" class="ctl" type="button" aria-label="Mute microphone" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><path class="slash" d="M4 4l16 16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <button id="keyboard" class="ctl" type="button" aria-label="Type instead" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M6 10h.01M9.5 10h.01M13 10h.01M16.5 10h.01M7 14h10" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+    <button id="stop" class="ctl stop" type="button" aria-label="End" hidden>
+      <svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg>
+    </button>
+  </nav>
+</main>
+<div id="audio" hidden></div>
+<script src="vendor/livekit-client.umd.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
