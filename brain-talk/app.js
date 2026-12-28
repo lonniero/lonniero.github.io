@@ -1,28 +1,43 @@
-/* Talk to Brain: a voice screen for Desk's voice agent (LiveKit). No CDN: LiveKit's client is bundled.
+/* Talk to Brain: a voice screen for a LiveKit voice agent. No CDN: LiveKit's client is bundled.
  * Two homes, one file:
  * - the corp magi page: config.js (window.BRAIN_VOICE) carries the LiveKit URL and short-lived tokens,
  *   refreshed by republishing. magi pages can't use the microphone, so tapping the orb opens the talk page.
- * - the talk page (TALK_PAGE, a plain https origin, so the microphone works): it gets the URL and a
- *   12 h token in the link's #fragment (never sent to the host), keeps them in this tab only, and starts. */
+ * - the talk page (TALK_PAGE, a plain https origin, so the microphone works). The corp page opens it with a
+ *   plain address; the talk page says "ready" to its opener, which posts it the URL and a 12 h token, so the
+ *   token is never in an address or the browser's history. Fallback, behind a tap: the token in the link's
+ *   #fragment (never sent to the host, cleared from the address bar, but kept in the history list).
+ *   Either way it takes only Brain's own LiveKit host (LK_HOST, filled in by talk_site.py) and keeps the
+ *   call in this tab only (sessionStorage). */
 (function () {
   "use strict";
   const LK = window.LivekitClient;
   const TALK_PAGE = "https://lonniero.github.io/brain-talk/";
+  const TALK_ORIGIN = new URL(TALK_PAGE).origin;
+  const LK_HOST = "avatars-sfdor35a.livekit.cloud";
   const IS_TALK_PAGE = !window.BRAIN_VOICE;
+
+  // only Brain's own LiveKit project: a link or opener carrying any other server is ignored, so nobody
+  // can point this page (and a microphone it was allowed) at a room of theirs
+  function ownCall(c) {
+    return c && c.url === "wss://" + LK_HOST && typeof c.token === "string" && c.token ? c : null;
+  }
+  function keepCall(c) {
+    try { sessionStorage.setItem("brain-call", JSON.stringify({ url: c.url, token: c.token, expires: c.expires })); }
+    catch (e) { /* this tab only anyway */ }
+  }
 
   function callFromLink() {
     const h = new URLSearchParams(location.hash.slice(1));
     let c = null;
     if (h.get("t")) {
-      c = { url: h.get("u"), token: h.get("t"), expires: Number(h.get("e")) || 0, go: h.get("go") === "1" };
-      try { sessionStorage.setItem("brain-call", JSON.stringify(c)); } catch (e) { /* this tab only anyway */ }
       history.replaceState(null, "", location.pathname + location.search);  // the token leaves the address bar
+      c = ownCall({ url: h.get("u"), token: h.get("t"), expires: Number(h.get("e")) || 0, go: h.get("go") === "1" });
+      if (c) keepCall(c);
     } else {
-      try { c = JSON.parse(sessionStorage.getItem("brain-call") || "null"); } catch (e) { c = null; }
+      try { c = ownCall(JSON.parse(sessionStorage.getItem("brain-call") || "null")); } catch (e) { c = null; }
       if (c) c.go = false;  // a reload: wait for a tap
     }
-    // only Brain's own LiveKit Cloud project (the page's CSP pins the exact host too)
-    return c && /^wss:\/\/[a-z0-9-]+\.livekit\.cloud$/.test(c.url || "") ? c : null;
+    return c;
   }
   const CFG = window.BRAIN_VOICE || callFromLink() || {};
   const $ = (id) => document.getElementById(id);
@@ -71,12 +86,78 @@
     catch (e) { return false; }
   }
 
+  // the corp page's side of the handoff
+  let handoff = null, linkFallback = false;
+  function handoffFailed() {
+    handoff = null;
+    linkFallback = true;
+    showNotice("The new tab didn't get the call. Tap \u201cTalk in a new tab\u201d to open it with the call in its link.", true);
+  }
   async function openTalkTab() {
-    const url = TALK_PAGE + "#u=" + encodeURIComponent(CFG.url) + "&t=" + encodeURIComponent(CFG.talkToken) +
-      "&e=" + encodeURIComponent(String(CFG.expires || 0)) + "&go=1";
-    window.open(url, "_blank", "noopener");  // in the tap itself, so it isn't blocked as a pop-up
+    let win = null;
+    if (linkFallback) {
+      const url = TALK_PAGE + "#u=" + encodeURIComponent(CFG.url) + "&t=" + encodeURIComponent(CFG.talkToken) +
+        "&e=" + encodeURIComponent(String(CFG.expires || 0)) + "&go=1";
+      window.open(url, "_blank", "noopener");
+    } else {
+      // in the tap itself, so it isn't blocked as a pop-up; it keeps its opener so it can ask for the call
+      win = window.open(TALK_PAGE, "_blank");
+      if (handoff) clearTimeout(handoff.timer);
+      handoff = win && !win.closed ? { win, timer: setTimeout(handoffFailed, 10000) } : null;
+    }
     if (room) await stop("away"); else setState("away");
+    if (!linkFallback && !handoff) return handoffFailed();
     showNotice("Brain opened in a new tab so you can talk (allow the microphone there). Or type here instead.", true);
+  }
+  window.addEventListener("message", (ev) => {
+    if (IS_TALK_PAGE || !handoff || ev.source !== handoff.win || ev.origin !== TALK_ORIGIN) return;
+    if (!ev.data || ev.data.type !== "brain-talk-ready") return;
+    clearTimeout(handoff.timer);
+    handoff.win.postMessage({ type: "brain-call", u: CFG.url, t: CFG.talkToken, e: CFG.expires || 0 }, TALK_ORIGIN);
+    handoff = null;
+  });
+
+  // a new tab has had no tap, so most browsers won't play Brain's voice until there is one: then one tap on
+  // the orb starts the call, sound and microphone together (instead of a silent greeting and a notice)
+  function canAutoplay() {
+    try {
+      const C = window.AudioContext || window.webkitAudioContext;
+      const a = new C();
+      const ok = a.state === "running";
+      a.close();
+      return ok;
+    } catch (e) { return false; }
+  }
+  function startOrWait() {
+    if (canAutoplay()) return start();
+    setState("idle");
+    hint.textContent = "Tap to start talking";
+  }
+
+  // the talk page's side: ask the page that opened it for the call
+  function callFromOpener() {
+    const opener = window.opener;
+    const onMsg = (ev) => {
+      if (ev.source !== opener || !ev.data || ev.data.type !== "brain-call") return;
+      const c = ownCall({ url: ev.data.u, token: ev.data.t, expires: Number(ev.data.e) || 0 });
+      if (!c) return;
+      window.removeEventListener("message", onMsg);
+      clearTimeout(wait);
+      Object.assign(CFG, c);
+      keepCall(c);
+      try { window.opener = null; } catch (e) { /* */ }
+      notice.hidden = true;
+      if (tokenFresh()) startOrWait();
+      else showNotice("This call has expired. Start again from your Brain page in magi.", false);
+    };
+    const wait = setTimeout(() => {
+      window.removeEventListener("message", onMsg);
+      setState("idle");
+      showNotice("Open this from your Brain page in magi: tap the orb there.", false);
+    }, 12000);
+    window.addEventListener("message", onMsg);
+    setState("connecting");
+    opener.postMessage({ type: "brain-talk-ready" }, "*");  // nothing secret: the opener's origin is opaque
   }
 
   // ---- captions ---------------------------------------------------------------------------
@@ -129,7 +210,7 @@
     raf = requestAnimationFrame(tick);
   }
 
-  // ---- orders through pages.reply (used only when the agent's desk_path is "page") ----------
+  // ---- messages through pages.reply (only when the agent asks for that path) ---------------
   function canReply() {
     return !!(window.pages && window.pages.reply) && window.parent !== window;
   }
@@ -328,7 +409,8 @@
   setState("idle");
   if (IS_TALK_PAGE) {
     document.title = "Talk to Brain";
-    if (CFG.go && tokenFresh()) start();             // opened from the Brain page: straight into the call
+    if (CFG.go && tokenFresh()) startOrWait();       // opened from the Brain page: into the call
+    else if (!CFG.url && window.opener) callFromOpener();
     else if (!CFG.url) showNotice("Open this from your Brain page in magi: tap the orb there.", false);
     else if (!tokenFresh()) showNotice("This call link has expired. Start again from your Brain page in magi.", false);
   } else if (!tokenFresh() && CFG.token) {
