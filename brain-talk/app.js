@@ -347,7 +347,17 @@
       }
     });
     r.on(E.ParticipantDisconnected, (p) => {
-      if (agent && p.identity === agent.identity) { agent = null; agentState = null; if (room) setState("initializing"); }
+      if (!(agent && p.identity === agent.identity)) return;
+      agent = null; agentState = null;
+      if (room !== r) return;
+      setState("initializing");
+      // Brain normally ends a call by closing the room; if it just vanished, don't wait forever
+      setTimeout(() => {
+        if (room === r && !agent) {
+          stop("ended");
+          showNotice("Brain dropped out of the call. Tap the orb to start a new one.", false);
+        }
+      }, 8000);
     });
     r.on(E.AudioPlaybackStatusChanged, () => {
       if (!r.canPlaybackAudio) showNotice("Tap the orb to turn on Brain's voice.", false);
@@ -357,6 +367,8 @@
         const replaced = reason === LK.DisconnectReason.DUPLICATE_IDENTITY;
         stop(replaced ? "away" : "ended");
         if (replaced) showNotice("You joined from another tab or device, so this one stepped out.", false);
+        else if (reason === LK.DisconnectReason.ROOM_DELETED)
+          showNotice("Brain ended the call. Tap the orb to start a new one.", false);
       }
     });
   }
