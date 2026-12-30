@@ -15,6 +15,11 @@
   const TALK_ORIGIN = new URL(TALK_PAGE).origin;
   const LK_HOST = "avatars-sfdor35a.livekit.cloud";
   const IS_TALK_PAGE = !window.BRAIN_VOICE;
+  // iPhone and iPad: apps like Dawn open a link in their own browser view, a separate process with no
+  // window.opener, so the ready/call handshake can't happen there; and a magi page can't use the mic on iOS
+  const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const NO_CALL = "No call reached this tab. Close it, then tap the orb on your Brain page again.";
 
   // only Brain's own LiveKit project: a link or opener carrying any other server is ignored, so nobody
   // can point this page (and a microphone it was allowed) at a room of theirs
@@ -81,9 +86,10 @@
 
   // ---- the talk page, for when this page can't use the microphone (magi pages never can) ----
   function micBlockedHere() {
-    const pol = document.permissionsPolicy || document.featurePolicy;  // Chrome; elsewhere start() finds out
-    try { return !!(pol && !pol.allowsFeature("microphone")); }
-    catch (e) { return false; }
+    // Chrome says; on iOS a magi page never can; elsewhere start() finds out
+    const pol = document.permissionsPolicy || document.featurePolicy;
+    try { return pol ? !pol.allowsFeature("microphone") : IOS; }
+    catch (e) { return IOS; }
   }
 
   // the corp page's side of the handoff
@@ -95,7 +101,7 @@
   }
   async function openTalkTab() {
     let win = null;
-    if (linkFallback) {
+    if (linkFallback || IOS) {  // the call rides in the link's #fragment (never sent to the host)
       const url = TALK_PAGE + "#u=" + encodeURIComponent(CFG.url) + "&t=" + encodeURIComponent(CFG.talkToken) +
         "&e=" + encodeURIComponent(String(CFG.expires || 0)) + "&go=1";
       window.open(url, "_blank", "noopener");
@@ -106,8 +112,9 @@
       handoff = win && !win.closed ? { win, timer: setTimeout(handoffFailed, 10000) } : null;
     }
     if (room) await stop("away"); else setState("away");
-    if (!linkFallback && !handoff) return handoffFailed();
-    showNotice("Brain opened in a new tab so you can talk (allow the microphone there). Or type here instead.", true);
+    if (!linkFallback && !IOS && !handoff) return handoffFailed();
+    showNotice(IOS ? "Brain opened in its own window: tap the orb there and allow the microphone. Or type here instead."
+      : "Brain opened in a new tab so you can talk (allow the microphone there). Or type here instead.", true);
   }
   window.addEventListener("message", (ev) => {
     if (IS_TALK_PAGE || !handoff || ev.source !== handoff.win || ev.origin !== TALK_ORIGIN) return;
@@ -153,7 +160,7 @@
     const wait = setTimeout(() => {
       window.removeEventListener("message", onMsg);
       setState("idle");
-      showNotice("Open this from your Brain page in magi: tap the orb there.", false);
+      showNotice(NO_CALL, false);
     }, 12000);
     window.addEventListener("message", onMsg);
     setState("connecting");
@@ -249,7 +256,7 @@
   async function start() {
     if (room) return;
     if (!LK || !CFG.url) {
-      showNotice(IS_TALK_PAGE ? "Open this from your Brain page in magi: tap the orb there." :
+      showNotice(IS_TALK_PAGE ? NO_CALL :
         "This page is missing its LiveKit setup.", false);
       return;
     }
@@ -423,7 +430,7 @@
     document.title = "Talk to Brain";
     if (CFG.go && tokenFresh()) startOrWait();       // opened from the Brain page: into the call
     else if (!CFG.url && window.opener) callFromOpener();
-    else if (!CFG.url) showNotice("Open this from your Brain page in magi: tap the orb there.", false);
+    else if (!CFG.url) showNotice(NO_CALL, false);
     else if (!tokenFresh()) showNotice("This call link has expired. Start again from your Brain page in magi.", false);
   } else if (!tokenFresh() && CFG.token) {
     showNotice("This link's sign-in has expired. Reload the page to get a fresh one.", false);
